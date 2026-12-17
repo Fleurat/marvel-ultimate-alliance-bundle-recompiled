@@ -16,6 +16,9 @@
 
 #include <spawn.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#endif
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -126,6 +129,9 @@ struct FontFamily {
 };
 // The first family whose regular face exists wins.
 constexpr FontFamily kFontFamilies[] = {
+#if defined(__APPLE__)
+    {"/System/Library/Fonts/Supplemental/Arial.ttf", nullptr, "/System/Library/Fonts/Supplemental/Arial Bold.ttf"},
+#endif
     {"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-SemiBold.ttf",
      "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"},
     {"/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-SemiBold.ttf",
@@ -184,7 +190,7 @@ std::filesystem::path ProgramFolder() {
 }
 
 const char* ArchitectureName() {
-#if defined(_M_ARM64)
+#if defined(_M_ARM64) || defined(__aarch64__)
   return "arm64";
 #elif defined(_M_X64) || defined(__x86_64__)
   return "x86-64";
@@ -849,11 +855,17 @@ void CheckWindowDisplay(void*, int) {}
 
 bool RelaunchExecutable(const std::filesystem::path& executable, std::wstring_view extra_args) {
   BeginSessionLogHandoff();
+#if defined(__APPLE__)
+  std::vector<std::string> args(*_NSGetArgv(), *_NSGetArgv() + *_NSGetArgc());
+  char** const inherited = *_NSGetEnviron();
+#else
   std::vector<std::string> args;
   std::ifstream cmdline("/proc/self/cmdline", std::ios::binary);
   for (std::string arg; std::getline(cmdline, arg, '\0');) {
     args.push_back(arg);
   }
+  char** const inherited = environ;
+#endif
   std::vector<std::string> extra;
   for (std::wstring_view arg : {extra_args, std::wstring_view(kHandoffArgument)}) {
     extra.emplace_back(arg.begin(), arg.end());  // ASCII flags
@@ -871,7 +883,7 @@ bool RelaunchExecutable(const std::filesystem::path& executable, std::wstring_vi
   }
   argv.push_back(nullptr);
   std::vector<std::string> environment;
-  for (char** variable = environ; *variable; ++variable) {
+  for (char** variable = inherited; *variable; ++variable) {
     if (!std::string_view(*variable).starts_with(std::string(kAppImageProgramVariable) + "=")) {
       environment.emplace_back(*variable);
     }

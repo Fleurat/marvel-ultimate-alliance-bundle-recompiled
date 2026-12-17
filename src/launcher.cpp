@@ -339,7 +339,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     }
     launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
     updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
+#if !defined(__APPLE__)  // The releases hold no macOS build to update to.
     updater_->StartCheck();
+#endif
     if (WindowFullscreen()) {
       restore_when_windowed_ = true;
       RequestFullscreen(false);

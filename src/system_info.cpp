@@ -17,7 +17,11 @@
 #include <intrin.h>
 #endif
 #else
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#else
 #include <gnu/libc-version.h>
+#endif
 #include <sys/utsname.h>
 #include <unistd.h>
 
@@ -83,6 +87,14 @@ std::string CpuBrand() {
 #else
   return {};
 #endif
+}
+
+#elif defined(__APPLE__)
+
+std::string SysctlText(const char* name) {
+  char value[256]{};
+  size_t size = sizeof(value) - 1;
+  return sysctlbyname(name, value, &size, nullptr, 0) == 0 ? Trim(value) : std::string();
 }
 
 #else
@@ -154,6 +166,11 @@ std::string OsDescription() {
     name += " (build " + std::to_string(version.build) + ")";
   }
   return name;
+#elif defined(__APPLE__)
+  utsname info{};
+  const std::string version = SysctlText("kern.osproductversion");
+  const std::string kernel = uname(&info) == 0 && info.release[0] != '\0' ? std::string(info.release) : "unknown";
+  return (version.empty() ? "macOS" : "macOS " + version) + " (Darwin " + kernel + ")";
 #else
   utsname info{};
   const std::string distribution = LinuxDistribution();
@@ -166,6 +183,9 @@ std::string OsDescription() {
 std::string CpuDescription() {
 #if defined(_WIN32)
   const std::string brand = CpuBrand();
+  return brand.empty() ? "unknown" : brand;
+#elif defined(__APPLE__)
+  const std::string brand = SysctlText("machdep.cpu.brand_string");
   return brand.empty() ? "unknown" : brand;
 #else
   const std::string brand = LinuxCpuBrand();

@@ -23,6 +23,10 @@
 #else
 #include <cerrno>
 #include <csignal>
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#endif
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/stat.h>
@@ -234,6 +238,9 @@ bool ApplyAppImageUpdate(const std::filesystem::path&, const std::filesystem::pa
 #else
 
 std::vector<std::string> CurrentProcessArguments() {
+#if defined(__APPLE__)
+  return std::vector<std::string>(*_NSGetArgv() + 1, *_NSGetArgv() + *_NSGetArgc());
+#else
   std::vector<std::string> result;
   FILE* file = std::fopen("/proc/self/cmdline", "rb");
   if (!file) {
@@ -257,9 +264,16 @@ std::vector<std::string> CurrentProcessArguments() {
     }
   }
   return result;
+#endif
 }
 
 std::filesystem::path CurrentExecutablePath() {
+#if defined(__APPLE__)
+  uint32_t size = 0;
+  _NSGetExecutablePath(nullptr, &size);
+  std::string path(size, '\0');
+  return _NSGetExecutablePath(path.data(), &size) == 0 ? std::filesystem::path(path.c_str()) : std::filesystem::path();
+#else
   std::vector<char> buffer(1024);
   for (;;) {
     const ssize_t length = readlink("/proc/self/exe", buffer.data(), buffer.size());
@@ -271,6 +285,7 @@ std::filesystem::path CurrentExecutablePath() {
     }
     buffer.resize(buffer.size() * 2);
   }
+#endif
 }
 
 bool HasOriginalAppImage(std::filesystem::path& path) {

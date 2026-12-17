@@ -81,7 +81,11 @@ void TestBuiltProgram() {
     std::printf("  skipped: build the program first (%s)\n", staged.string().c_str());
     return;
   }
+#ifdef __APPLE__
+  CHECK(ReadBytes(staged) == ReadBytes(kSource / ".." / "config" / "marvel_ultimate_alliance.macos.toml"));
+#else
   CHECK(ReadBytes(staged) == ReadBytes(kShipped));
+#endif
   const std::string gpu = ReadBytes(staged.parent_path() / MUA_GPU_PLUGIN_NAME);
   const std::string runtime = ReadBytes(staged.parent_path() / MUA_RUNTIME_NAME);
   CHECK(Has(gpu, "gpu_allow_invalid_fetch_constants"));

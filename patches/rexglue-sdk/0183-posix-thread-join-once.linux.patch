@@ -1,0 +1,28 @@
+A POSIX thread handle joins its thread on the first satisfied wait only. Every later wait on the finished thread
+called pthread_join again on an id the system may have given to a new thread, which blocked the waiter forever:
+Marvel Ultimate Alliance 2 stopped presenting frames a few seconds after start on macOS.
+
+diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
+--- a/src/core/threading_posix.cpp
++++ b/src/core/threading_posix.cpp
+@@ -1048,6 +1048,12 @@
+   static void* ThreadStartRoutine(void* parameter);
+   inline bool signaled() const override { return signaled_; }
+   inline void post_execution() override {
++    // Every satisfied wait on a finished thread lands here, with mutex_ held, but a pthread may be joined only once:
++    // its id can already belong to a newer thread, and joining that one blocks the waiter for as long as it runs.
++    if (joined_) {
++      return;
++    }
++    joined_ = true;
+     if (thread_) {
+       pthread_join(thread_, nullptr);
+     }
+@@ -1061,6 +1067,7 @@
+ #endif
+   }
+   pthread_t thread_;
++  bool joined_ = false;  // Protected by mutex_
+   bool signaled_;
+   int exit_code_;
+   State state_;             // Protected by state_mutex_

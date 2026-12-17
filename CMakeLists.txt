@@ -7,8 +7,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if(WIN32)
     enable_language(RC)
-elseif(NOT (UNIX AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64"))
-    message(FATAL_ERROR "Windows x64 and Linux x86_64 are supported")
+elseif(NOT (UNIX AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+        AND NOT (APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64"))
+    message(FATAL_ERROR "Windows x64, Linux x86_64 and macOS arm64 are supported")
 endif()
 
 get_property(_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -19,6 +20,8 @@ endif()
 # Where tools/setup-sdk.ps1 (Windows) unpacks the pinned SDK, or the extracted linux-amd64 SDK (tools/build.sh).
 if(WIN32)
     set(MUA_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/rexglue/win-amd64")
+elseif(APPLE)
+    set(MUA_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/rexglue/mac-arm64")
 else()
     set(MUA_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/rexglue/linux-amd64")
 endif()
@@ -294,6 +297,11 @@ if(WIN32)
     set(MUA_REXGLUE_CHECK "${CMAKE_COMMAND}" -E env --unset=PSModulePath
         "${MUA_WINDOWS_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-patched-rexruntime.ps1" -Check -Config $<CONFIG>)
     set(MUA_REXGLUE_STAGED -Staged)
+elseif(APPLE)
+    find_program(MUA_BASH bash REQUIRED)
+    set(MUA_REXGLUE_CHECK "${MUA_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-patched-rexruntime-macos.sh"
+        --check "${MUA_SDK_DIR}" --config $<CONFIG>)
+    set(MUA_REXGLUE_STAGED --staged)
 else()
     find_program(MUA_BASH bash REQUIRED)
     set(MUA_REXGLUE_CHECK "${MUA_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-patched-rexruntime.sh"
@@ -344,6 +352,10 @@ function(mua_add_game_executable target module_key icon_key)
             endif()
         endforeach()
     else()
+        # The runtime and GPU plugin are staged beside the program.
+        if(APPLE)
+            set_target_properties(${target} PROPERTIES BUILD_RPATH "@executable_path")
+        endif()
         # glibc 2.31 keeps dlopen in libdl, which the graphics card list loads the Vulkan loader with.
         target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
         add_custom_command(TARGET ${target} POST_BUILD
@@ -351,9 +363,9 @@ function(mua_add_game_executable target module_key icon_key)
             VERBATIM
         )
         foreach(_sdk_lib rexruntime rexruntimed rexruntimerd rexgpu-xenos rexgpu-xenosd rexgpu-xenosrd)
-            if(EXISTS "${MUA_SDK_DIR}/lib/lib${_sdk_lib}.so")
-                set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
-                    "${MUA_SDK_DIR}/lib/lib${_sdk_lib}.so")
+            set(_sdk_file "${MUA_SDK_DIR}/lib/lib${_sdk_lib}${CMAKE_SHARED_LIBRARY_SUFFIX}")
+            if(EXISTS "${_sdk_file}")
+                set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${_sdk_file}")
             endif()
         endforeach()
     endif()
@@ -366,10 +378,14 @@ function(mua_add_game_executable target module_key icon_key)
         MUA_INPUT_ACTIVITY_CALLBACK=$<NOT:$<CONFIG:Debug>>)
 
     # The runtime reads its cvars from <exe dir>/marvel_ultimate_alliance.toml, whichever game the program carries.
+    set(mua_runtime_config "${CMAKE_CURRENT_SOURCE_DIR}/config/marvel_ultimate_alliance.toml")
+    if(APPLE)
+        set(mua_runtime_config "${CMAKE_CURRENT_SOURCE_DIR}/config/marvel_ultimate_alliance.macos.toml")
+    endif()
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/config/marvel_ultimate_alliance.toml"
-            "$<TARGET_FILE_DIR:${target}>"
+            "${mua_runtime_config}"
+            "$<TARGET_FILE_DIR:${target}>/marvel_ultimate_alliance.toml"
         VERBATIM
     )
     add_custom_command(TARGET ${target} POST_BUILD
@@ -469,6 +485,10 @@ set(MUA_HD_TEXT_SOURCES
     src/zip_overlay.cpp
     src/updater/third_party/miniz/miniz.c
 )
+if(APPLE)
+    # arm64 clang fuses a * b + c by default, which changes pixels of the HD font atlases from the other builds'.
+    set_property(SOURCE src/font_atlas_hd.cpp src/hd_text.cpp APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
+endif()
 add_executable(hd_text_preview EXCLUDE_FROM_ALL tools/hd_text_preview/main.cpp ${MUA_HD_TEXT_SOURCES})
 target_include_directories(hd_text_preview PRIVATE src)
 
@@ -480,7 +500,11 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:dump_image> $<TARGET_FILE_DIR:dump_image>
         COMMAND_EXPAND_LISTS)
 else()
-    set_target_properties(dump_image PROPERTIES BUILD_RPATH "$ORIGIN")
+    if(APPLE)
+        set_target_properties(dump_image PROPERTIES BUILD_RPATH "@executable_path")
+    else()
+        set_target_properties(dump_image PROPERTIES BUILD_RPATH "$ORIGIN")
+    endif()
     add_custom_command(TARGET dump_image POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:dump_image>"
         VERBATIM)

@@ -31,7 +31,9 @@ function(mua_add_test name group)
         add_custom_command(TARGET ${_target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:${_target}>"
             VERBATIM)
-        if(NOT WIN32)
+        if(APPLE)
+            set_target_properties(${_target} PROPERTIES BUILD_RPATH "@executable_path")
+        elseif(NOT WIN32)
             set_target_properties(${_target} PROPERTIES BUILD_RPATH "$ORIGIN")
         endif()
     endif()

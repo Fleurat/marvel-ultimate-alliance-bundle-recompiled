@@ -1,0 +1,61 @@
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -12,6 +12,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <bit>
++#include <cmath>
+ #include <cstdint>
+ #include <cstring>
+ #include <iterator>
+@@ -75,6 +76,10 @@
+                     "float, bool, loop or fetch constants with the values they have")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
++REXCVAR_DEFINE_DOUBLE(display_brightness, 1.0, "GPU",
++                      "Brightens (above 1) or darkens (below 1) the mid-tones of the picture; "
++                      "black and white stay as they are");
++
+ namespace rex::graphics::vulkan {
+ 
+ namespace {
+@@ -2569,6 +2574,39 @@
+                         use_pwl_gamma_ramp ? static_cast<const void*>(gamma_ramp_pwl_rgb())
+                                            : static_cast<const void*>(gamma_ramp_256_entry_table()),
+                         gamma_ramp_size);
++          }
++          const double brightness = REXCVAR_GET(display_brightness);
++          if (brightness > 0.0 && brightness != 1.0 &&
++              std::endian::native == std::endian::little) {
++            const float exponent = float(1.0 / brightness);
++            const auto lift = [exponent](uint32_t value, float maximum) {
++              return uint32_t(std::pow(std::min(float(value) / maximum, 1.0f), exponent) * maximum +
++                              0.5f);
++            };
++            if (use_pwl_gamma_ramp) {
++              // Each entry is the start of a segment and the rise across it, in 10.6 fixed point.
++              auto upload = reinterpret_cast<reg::DC_LUT_PWL_DATA*>(gamma_ramp_frame_upload);
++              const reg::DC_LUT_PWL_DATA* ramp = gamma_ramp_pwl_rgb();
++              for (size_t i = 0; i < 128 * 3; ++i) {
++                const uint32_t start = ramp[i].base;
++                const uint32_t lifted_start = lift(start, 65472.0f);
++                reg::DC_LUT_PWL_DATA entry = ramp[i];
++                entry.base = lifted_start;
++                entry.delta = lift(start + ramp[i].delta, 65472.0f) - lifted_start;
++                upload[i] = entry;
++              }
++            } else {
++              // Each entry is one color of three 10-bit channels.
++              auto upload = reinterpret_cast<uint32_t*>(gamma_ramp_frame_upload);
++              auto ramp = reinterpret_cast<const uint32_t*>(gamma_ramp_256_entry_table());
++              for (size_t i = 0; i < 256; ++i) {
++                uint32_t color = ramp[i] & 0xC0000000u;
++                for (uint32_t shift = 0; shift < 30; shift += 10) {
++                  color |= lift((ramp[i] >> shift) & 1023u, 1023.0f) << shift;
++                }
++                upload[i] = color;
++              }
++            }
+           }
+           bool gamma_ramp_has_upload_buffer = gamma_ramp_upload_buffer_memory_ != VK_NULL_HANDLE;
+           VkPipelineStageFlags gamma_ramp_read_stage_mask =

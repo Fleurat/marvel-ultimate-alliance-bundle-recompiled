@@ -183,6 +183,10 @@ bool PixelShaderEdramSupported(int configured_index) {
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 
+#if defined(__APPLE__)
+#include <rex/filesystem.h>
+#endif
+
 namespace mua {
 namespace {
 
@@ -231,7 +235,13 @@ bool FragmentShaderInterlockPathSupported(bool interlock, const VkPhysicalDevice
 std::vector<VulkanDevice> EnumerateVulkanDevices() {
   std::vector<VulkanDevice> devices;
   // Left loaded: the runtime uses the same loader for its own device.
+#if defined(__APPLE__)
+  // MoltenVK itself, staged beside the program: it needs no loader manifest or portability enumeration.
+  const std::string library = (rex::filesystem::GetExecutableFolder() / "vulkan" / "lib" / "libMoltenVK.dylib").string();
+  void* loader = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
+#else
   void* loader = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+#endif
   const auto get_proc =
       loader ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(loader, "vkGetInstanceProcAddr")) : nullptr;
   const auto create_instance =
